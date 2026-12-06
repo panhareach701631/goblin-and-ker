@@ -412,7 +412,7 @@ const CFG={url:'https://qrwedmegdnslrgzltwxy.supabase.co',key:'sb_publishable_o2
 
 const $=i=>document.getElementById(i),sleep=t=>new Promise(r=>setTimeout(r,t));
 const U=CFG.url.replace(/\/$/,''),LIVE=!!(U&&CFG.key);
-const HD={apikey:CFG.key,...(CFG.key.startsWith('eyJ')?{Authorization:'Bearer '+CFG.key}:{})};
+const HD={apikey:CFG.key,...(CFG.key?{Authorization:'Bearer '+CFG.key}:{})};
 const ls=k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}};
 const own=()=>ls('gk-own')||[];
 const rid=()=>Array.from(crypto.getRandomValues(new Uint8Array(8)),b=>(b%36).toString(36)).join('');
@@ -516,21 +516,28 @@ const paint=()=>[['h1',7],['h2',1],['h3',13]].forEach(a=>draw($(a[0]),a[1],[[],[
 paint();fonts().then(paint);
 
 /* ===== Backend: Supabase (REST) or local test storage ===== */
+function dataBlob(s){const p=s.split(','),m=(p[0].match(/:(.*?);/)||[])[1]||'image/jpeg',b=atob(p[1]),n=b.length,u=new Uint8Array(n);for(let i=0;i<n;i++)u[i]=b.charCodeAt(i);return new Blob([u],{type:m})}
 async function load(id){
  if(!/^[a-z0-9]{6,12}$/.test(id))return null;
  if(!LIVE){const b=ls('gk-local');return b&&b.id==id?b:null}
  const r=await fetch(`${U}/rest/v1/booths?id=eq.${id}&select=*`,{headers:HD});
- if(!r.ok)throw 0;return (await r.json())[0]||null}
+ if(!r.ok){console.error('load failed',r.status,await r.text().catch(()=>''));throw 0}
+ return (await r.json())[0]||null}
 async function save(id,who,fr,shots,meta){
  if(!LIVE){const b=ls('gk-local'),n=b&&b.id==id?b:{id,frame:fr};n['p'+who]=shots;n.frame=fr;if(who==1)n.meta=meta;localStorage.setItem('gk-local',JSON.stringify(n));return}
  const urls=await Promise.all(shots.map(async(s,i)=>{
   const p=`${id}/${who}-${i}-${Date.now().toString(36)}.jpg`;
-  const r=await fetch(`${U}/storage/v1/object/photos/${p}`,{method:'POST',headers:{...HD,'Content-Type':'image/jpeg'},body:await (await fetch(s)).blob()});
-  if(!r.ok)throw 0;return `${U}/storage/v1/object/public/photos/${p}`}));
+  const r=await fetch(`${U}/storage/v1/object/photos/${p}`,{method:'POST',headers:{...HD,'Content-Type':'image/jpeg'},body:s.startsWith('data:')?dataBlob(s):await (await fetch(s)).blob()});
+  if(!r.ok){console.error('upload failed',r.status,await r.text().catch(()=>''));throw 0}
+  return `${U}/storage/v1/object/public/photos/${p}`}));
  const o={headers:{...HD,'Content-Type':'application/json',Prefer:'return=representation'}};
  const r=who==1?await fetch(`${U}/rest/v1/booths`,{...o,method:'POST',body:JSON.stringify({id,frame:fr,meta,p1:urls})})
   :await fetch(`${U}/rest/v1/booths?id=eq.${id}&p2=is.null`,{...o,method:'PATCH',body:JSON.stringify({p2:urls})});
- if(!r.ok||!(await r.json()).length)throw 0}
+ if(!r.ok){
+  if(who==1&&r.status==409){const ex=await load(id).catch(()=>null);if(ex&&ex.p1)return}
+  console.error('save failed',r.status,await r.text().catch(()=>''));throw 0}
+ const rows=await r.json();
+ if(!rows.length){if(who==2){const ex=await load(id).catch(()=>null);if(ex&&ex.p2)return}throw 0}}
 
 /* ===== UI State ===== */
 const sv=ls('gk-names')||{},pr=ls('gk-prefs')||{};
@@ -811,7 +818,7 @@ function flash(){['fl','fl2'].forEach(id=>{const f=$(id);f.classList.remove('f')
 
 async function runCapture(){
  if(busy){runId++;busy=0;num('');syncUI();live();toast('Paused');return}
- if(!st)return toast('Camera is still starting…');
+ if(!st||!$('v').videoWidth)return toast('Camera is still starting…');
  const n=curN();
  if(targetIdx<0&&filledCount()>=n){if(isMob())setView('pre');return}
  clearRedoArm();selSlot=-1;
